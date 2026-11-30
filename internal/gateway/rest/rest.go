@@ -15,6 +15,7 @@ import (
 	"github.com/eclipse-xfsc/oid4-vci-vp-library/model/credential"
 	"github.com/eclipse-xfsc/oid4-vci-vp-library/model/oauth"
 	"github.com/gofiber/fiber/v2"
+	"github.com/google/uuid"
 	"github.com/sirupsen/logrus"
 )
 
@@ -326,6 +327,8 @@ func (a API) GetTokenHandler(c *fiber.Ctx) error {
 					)
 				}
 
+				ensureCredentialIdentifiers(cfg)
+
 				credentialIdentifiers := cfg.CredentialIdentifiers
 
 				if len(details.CredentialIdentifiers) > 0 {
@@ -387,17 +390,10 @@ func (a API) GetTokenHandler(c *fiber.Ctx) error {
 
 		selectedConfiguration = cfg
 
-		tokenAuthorizationDetails = []oauth.AuthorizationDetails{
-			{
-				Type: oauth.AuthorizationDetailsTypeOpenIDCredential,
-
-				CredentialConfigurationID: cfg.Id,
-
-				CredentialIdentifiers: cfg.CredentialIdentifiers,
-
-				Claims: storedAuth.Claims,
-			},
-		}
+		tokenAuthorizationDetails = defaultTokenAuthorizationDetails(
+			cfg,
+			storedAuth.Claims,
+		)
 	}
 
 	//
@@ -504,6 +500,50 @@ func (a API) GetTokenHandler(c *fiber.Ctx) error {
 	}
 
 	return c.JSON(tokenResponse)
+}
+
+// defaultTokenAuthorizationDetails builds the authorization_details of a Token
+// Response for a Token Request that carried none.
+//
+// OID4VCI 1.0, Section 6.2: credential_identifiers is REQUIRED in an
+// openid_credential entry of the Token Response. Without Credential Dataset
+// identifiers the entry is left out, and the Wallet requests the Credential
+// by credential_configuration_id (Section 8.2).
+func defaultTokenAuthorizationDetails(
+	cfg *credential.CredentialConfigurationIdentifier,
+	claims []oauth.Claim,
+) []oauth.AuthorizationDetails {
+	if cfg == nil || len(cfg.CredentialIdentifiers) == 0 {
+		return nil
+	}
+
+	return []oauth.AuthorizationDetails{
+		{
+			Type: oauth.AuthorizationDetailsTypeOpenIDCredential,
+
+			CredentialConfigurationID: cfg.Id,
+
+			CredentialIdentifiers: cfg.CredentialIdentifiers,
+
+			Claims: claims,
+		},
+	}
+}
+
+// ensureCredentialIdentifiers gives an authorized Credential Configuration a
+// Credential Dataset identifier when it has none.
+//
+// OID4VCI 1.0, Section 6.2: when the Token Request carries
+// authorization_details, the Token Response must return credential_identifiers
+// for each openid_credential entry. The identifier is stored with the Access
+// Token, so the Credential Endpoint can resolve the credential_identifier the
+// Wallet sends.
+func ensureCredentialIdentifiers(cfg *credential.CredentialConfigurationIdentifier) {
+	if cfg == nil || len(cfg.CredentialIdentifiers) > 0 {
+		return
+	}
+
+	cfg.CredentialIdentifiers = []string{uuid.NewString()}
 }
 
 func IsSubset(big, small []string) bool {
